@@ -113,8 +113,25 @@ def bootstrap_ledger_schema(db_file: str | Path) -> None:
                     issued_utc TEXT NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS quarantine_registry (
+                    notam_id TEXT PRIMARY KEY,
+                    status TEXT NOT NULL,
+                    reason_codes_json TEXT NOT NULL,
+                    raw_record_json TEXT NOT NULL,
+                    evidence_json TEXT NOT NULL,
+                    first_batch_code TEXT NOT NULL,
+                    first_epoch_id INTEGER NOT NULL,
+                    registered_utc TEXT NOT NULL,
+                    updated_utc TEXT NOT NULL,
+                    correction_batch_code TEXT NOT NULL DEFAULT '',
+                    correction_epoch_id INTEGER NOT NULL DEFAULT 0,
+                    correction_withdrawn INTEGER NOT NULL DEFAULT 0,
+                    corrected_record_json TEXT NOT NULL DEFAULT '{}'
+                );
+
                 CREATE INDEX IF NOT EXISTS idx_snapshot_epoch ON epoch_active_snapshot(epoch_id);
                 CREATE INDEX IF NOT EXISTS idx_receipt_issued ON dispatch_receipts(issued_utc DESC);
+                CREATE INDEX IF NOT EXISTS idx_quarantine_status ON quarantine_registry(status);
                 """
             )
         finally:
@@ -354,6 +371,200 @@ def query_recent_receipts(db_file: str | Path, limit: int = 30) -> list[dict[str
             (max(1, int(limit)),),
         ).fetchall()
         return [json.loads(str(r["receipt_json"])) for r in rows]
+    finally:
+        conn.close()
+
+
+def _quarantine_row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "notam_id": str(row["notam_id"]),
+        "status": str(row["status"]),
+        "reason_codes": json.loads(str(row["reason_codes_json"])),
+        "raw_record": json.loads(str(row["raw_record_json"])),
+        "evidence": json.loads(str(row["evidence_json"])),
+        "first_batch_code": str(row["first_batch_code"]),
+        "first_epoch_id": int(row["first_epoch_id"]),
+        "registered_utc": str(row["registered_utc"]),
+        "updated_utc": str(row["updated_utc"]),
+        "correction_batch_code": str(row["correction_batch_code"]),
+        "correction_epoch_id": int(row["correction_epoch_id"]),
+        "correction_withdrawn": bool(row["correction_withdrawn"]),
+        "corrected_record": json.loads(str(row["corrected_record_json"])) if row["corrected_record_json"] else {},
+    }
+
+
+def upsert_quarantine_entries(db_file: str | Path, entries: list[dict[str, Any]]) -> None:
+    """Insert or reset quarantine registry rows to PENDING under an atomic write lock."""
+    if not entries:
+        return
+    path = Path(db_file)
+    with ledger_lock_for(path):
+        conn = open_wal_connection(path)
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            for entry in entries:
+                now = now_utc_iso()
+                existing = conn.execute(
+                    "SELECT notam_id, registered_utc FROM quarantine_registry WHERE notam_id = ?;",
+                    (entry["notam_id"],),
+                ).fetchone()
+                registered_utc = str(existing["registered_utc"]) if existing is not None else now
+                conn.execute(
+                    """
+                    INSERT INTO quarantine_registry (
+                        notam_id, status, reason_codes_json, raw_record_json, evidence_json,
+                        first_batch_code, first_epoch_id, registered_utc, updated_utc,
+                        correction_batch_code, correction_epoch_id, correction_withdrawn,
+                        corrected_record_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', 0, 0, '{}')
+                    ON CONFLICT(notam_id) DO UPDATE SET
+                        status=excluded.status,
+                        reason_codes_json=excluded.reason_codes_json,
+                        raw_record_json=excluded.raw_record_json,
+                        evidence_json=excluded.evidence_json,
+                        first_batch_code=excluded.first_batch_code,
+                        first_epoch_id=excluded.first_epoch_id,
+                        registered_utc=excluded.registered_utc,
+                        updated_utc=excluded.updated_utc,
+                        correction_batch_code='',
+                        correction_epoch_id=0,
+                        correction_withdrawn=0,
+                        corrected_record_json='{}';
+                    """,
+                    (
+                        entry["notam_id"],
+                        entry["status"],
+                        json.dumps(entry["reason_codes"], ensure_ascii=False),
+                        json.dumps(entry["raw_record"], ensure_ascii=False),
+                        json.dumps(entry["evidence"], ensure_ascii=False),
+                        entry["first_batch_code"],
+                        int(entry["first_epoch_id"]),
+                        registered_utc,
+                        now,
+                    ),
+                )
+            conn.execute("COMMIT;")
+        except Exception:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK;")
+            raise
+        finally:
+            conn.close()
+
+
+def mark_quarantine_corrected(
+    db_file: str | Path,
+    notam_ids: list[str],
+    correction_batch_code: str,
+    correction_epoch_id: int,
+    corrected_records: dict[str, dict[str, Any]],
+) -> int:
+    """Move only the targeted PENDING quarantine rows to CORRECTED; returns number updated."""
+    if not notam_ids:
+        return 0
+    path = Path(db_file)
+    with ledger_lock_for(path):
+        conn = open_wal_connection(path)
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            updated = 0
+            now = now_utc_iso()
+            for nid in notam_ids:
+                cur = conn.execute(
+                    """
+                    UPDATE quarantine_registry
+                    SET status = 'CORRECTED',
+                        correction_batch_code = ?,
+                        correction_epoch_id = ?,
+                        correction_withdrawn = 0,
+                        corrected_record_json = ?,
+                        updated_utc = ?
+                    WHERE notam_id = ? AND status = 'PENDING';
+                    """,
+                    (
+                        correction_batch_code,
+                        int(correction_epoch_id),
+                        json.dumps(corrected_records.get(nid, {}), ensure_ascii=False),
+                        now,
+                        nid,
+                    ),
+                )
+                updated += cur.rowcount
+            conn.execute("COMMIT;")
+            return updated
+        except Exception:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK;")
+            raise
+        finally:
+            conn.close()
+
+
+def mark_quarantine_withdrawn(db_file: str | Path, notam_ids: list[str]) -> int:
+    """Re-open PENDING status for the targeted CORRECTED rows when their correction is withdrawn."""
+    if not notam_ids:
+        return 0
+    path = Path(db_file)
+    with ledger_lock_for(path):
+        conn = open_wal_connection(path)
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            updated = 0
+            now = now_utc_iso()
+            for nid in notam_ids:
+                cur = conn.execute(
+                    """
+                    UPDATE quarantine_registry
+                    SET status = 'PENDING',
+                        correction_withdrawn = 1,
+                        updated_utc = ?
+                    WHERE notam_id = ? AND status = 'CORRECTED';
+                    """,
+                    (now, nid),
+                )
+                updated += cur.rowcount
+            conn.execute("COMMIT;")
+            return updated
+        except Exception:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK;")
+            raise
+        finally:
+            conn.close()
+
+
+def fetch_pending_quarantine_rows(db_file: str | Path) -> list[dict[str, Any]]:
+    """Return all currently PENDING quarantine rows (the only ones that can block clearance)."""
+    conn = open_wal_connection(db_file)
+    try:
+        rows = conn.execute(
+            "SELECT * FROM quarantine_registry WHERE status = 'PENDING' ORDER BY notam_id ASC;"
+        ).fetchall()
+        return [_quarantine_row_to_dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def fetch_all_quarantine_rows(db_file: str | Path) -> list[dict[str, Any]]:
+    """Return the full quarantine registry audit trail ordered by NOTAM id."""
+    conn = open_wal_connection(db_file)
+    try:
+        rows = conn.execute(
+            "SELECT * FROM quarantine_registry ORDER BY notam_id ASC;"
+        ).fetchall()
+        return [_quarantine_row_to_dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def fetch_quarantine_row(db_file: str | Path, notam_id: str) -> dict[str, Any] | None:
+    conn = open_wal_connection(db_file)
+    try:
+        row = conn.execute(
+            "SELECT * FROM quarantine_registry WHERE notam_id = ?;",
+            (notam_id,),
+        ).fetchone()
+        return _quarantine_row_to_dict(row) if row is not None else None
     finally:
         conn.close()
 

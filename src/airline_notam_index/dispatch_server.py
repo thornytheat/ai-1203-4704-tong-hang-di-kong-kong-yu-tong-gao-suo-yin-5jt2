@@ -20,6 +20,9 @@ ROUTE_CATALOG = (
     ("GET", "/routes", "Enumerate supported NOTAM HTTP endpoints"),
     ("GET", "/api/v1/epochs", "List committed NOTAM index epochs and rollback history"),
     ("POST", "/api/v1/notams/publish", "Ingest incremental NOTAM batch with optimistic epoch lock"),
+    ("POST", "/api/v1/notams/correct", "Publish late corrections releasing only matching PENDING bulletins"),
+    ("POST", "/api/v1/notams/withdraw-correction", "Withdraw a correction batch and restore PENDING state"),
+    ("GET", "/api/v1/quarantine", "List quarantined bulletins and their correction lifecycle"),
     ("POST", "/api/v1/epochs/rollback", "Revert faulty batch or restore prior epoch into new epoch"),
     ("POST", "/api/v1/corridors/search", "Search active NOTAMs for one low-altitude flight plan"),
     ("POST", "/api/v1/corridors/batch", "Batch-invariant corridor search across multiple plans"),
@@ -49,6 +52,33 @@ def _handle_publish_notams(orch: NotamIndexOrchestrator, body: dict[str, Any], _
     outcome = orch.publish_delta_batch(body, expected_epoch=expected)
     code = int(HTTPStatus.CREATED) if outcome.get("committed") else int(HTTPStatus.UNPROCESSABLE_ENTITY)
     return code, outcome
+
+
+def _handle_correct_notams(orch: NotamIndexOrchestrator, body: dict[str, Any], _qs: dict[str, list[str]]) -> tuple[int, dict[str, Any]]:
+    expected = int(body["expected_epoch"]) if body.get("expected_epoch") is not None else None
+    outcome = orch.publish_correction_batch(body, expected_epoch=expected)
+    code = int(HTTPStatus.CREATED) if outcome.get("committed") else int(HTTPStatus.UNPROCESSABLE_ENTITY)
+    return code, outcome
+
+
+def _handle_withdraw_correction(orch: NotamIndexOrchestrator, body: dict[str, Any], _qs: dict[str, list[str]]) -> tuple[int, dict[str, Any]]:
+    expected = int(body["expected_head_epoch"]) if body.get("expected_head_epoch") is not None else None
+    outcome = orch.withdraw_correction_batch(
+        correction_batch_code=str(body["correction_batch_code"]),
+        expected_head_epoch=expected,
+        issuer=str(body.get("issuer", "dispatch_api")),
+    )
+    return int(HTTPStatus.CREATED), outcome
+
+
+def _handle_list_quarantine(orch: NotamIndexOrchestrator, _body: dict[str, Any], _qs: dict[str, list[str]]) -> tuple[int, dict[str, Any]]:
+    rows = orch.quarantine_registry.all_rows()
+    pending = [r for r in rows if r.get("status") == "PENDING"]
+    return int(HTTPStatus.OK), {
+        "total": len(rows),
+        "pending_count": len(pending),
+        "quarantine": rows,
+    }
 
 
 def _handle_rollback(orch: NotamIndexOrchestrator, body: dict[str, Any], _qs: dict[str, list[str]]) -> tuple[int, dict[str, Any]]:
@@ -96,7 +126,10 @@ DISPATCH_TABLE: dict[tuple[str, str], RouteCallable] = {
     ("GET", "/routes"): _handle_routes,
     ("GET", "/api/v1/epochs"): _handle_list_epochs,
     ("GET", "/api/v1/receipts"): _handle_list_receipts,
+    ("GET", "/api/v1/quarantine"): _handle_list_quarantine,
     ("POST", "/api/v1/notams/publish"): _handle_publish_notams,
+    ("POST", "/api/v1/notams/correct"): _handle_correct_notams,
+    ("POST", "/api/v1/notams/withdraw-correction"): _handle_withdraw_correction,
     ("POST", "/api/v1/epochs/rollback"): _handle_rollback,
     ("POST", "/api/v1/corridors/search"): _handle_corridor_search,
     ("POST", "/api/v1/corridors/batch"): _handle_corridor_batch,

@@ -12,6 +12,7 @@
 - **无损撤单回滚**：撤销问题批次或回退到历史世代时不涂改旧数据，而是校验历史快照哈希后生成单调递增的新回滚世代。
 - **批不变有效窗判定与稳定多路航路检索**：单航线与多航线拼批评估完全隔离；融合空间网格邻近、报文词项与高度层重叠三路异构分（RRF + 秩分位数 + 位置倾向纠偏），使用减极值稳定的 `logsumexp_stable` / `softmax_stable` 计算紧迫概率，并对空命中和零正样本查询返回显式安全状态码。
 - **签派回执账本与原子归档**：将每次检索的生效世代、撤单回滚来源和命中清单写入 SQLite WAL，支持原子临时文件替换导出带 SHA-256 校验的 JSON 归档。
+- **隔离报文证据裁定与待核生命周期**：脏报文持久化进隔离登记表（不随世代丢失），按空域/高度/时段三维提取 `TRUSTED/SUSPECT/MISSING` 证据，逐航路裁定 `CLEAR_NO_RESTRICTION`（无禁飞）、`PENDING_VERIFICATION`（待核，列明阻断报文与逐维理由）或 `INSUFFICIENT_DATA`（资料不足，无法空间归因），避免整片停签拖住无关航班或漏警；晚到补正仅解除对应报文待核，补正撤回后自动恢复待核，并通过进程级闸门保证查航路与收报并发时出单前入账的坏报文不漏判。
 
 ## 快速启动
 
@@ -32,6 +33,16 @@ PYTHONPATH=src python3 -m airline_notam_index.console_entry publish --batch-file
 
 # 撤销问题批次并生成递增回滚世代
 PYTHONPATH=src python3 -m airline_notam_index.console_entry rollback --faulty-batch BATCH-DELTA-002 --issuer ops_chief
+
+# 发布晚到补正：仅解除对应 notam_id 的隔离待核状态（仍不合格者继续隔离）
+# 补正批次本身是含 batch_code/records 的标准批次 JSON（见 sample_data/quarantine_clearance_cases.json 的 correction_batch）
+PYTHONPATH=src python3 -m airline_notam_index.console_entry correct --batch-file path/to/correction_batch.json
+
+# 撤回补正批次：回滚索引增量并把对应报文恢复为待核
+PYTHONPATH=src python3 -m airline_notam_index.console_entry withdraw --correction-batch BATCH-CORR-Q1 --issuer ops_chief
+
+# 查看隔离登记与补正生命周期（PENDING / CORRECTED / 撤回标记）
+PYTHONPATH=src python3 -m airline_notam_index.console_entry quarantine
 
 # 脏报文隔离、乐观锁拒写、空航路与撤单回滚综合演练
 PYTHONPATH=src python3 -m airline_notam_index.console_entry dirty-drill

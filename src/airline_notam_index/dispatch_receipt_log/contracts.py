@@ -23,6 +23,8 @@ class DispatchReceiptRecord(NamedTuple):
     hits: tuple[dict[str, Any], ...]
     diagnostics: tuple[str, ...]
     issued_utc: str
+    clearance_verdict: str = ""
+    clearance: dict[str, Any] = {}
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -40,6 +42,8 @@ class DispatchReceiptRecord(NamedTuple):
             "window_end_utc": self.window_end_utc,
             "hits": list(self.hits),
             "diagnostics": list(self.diagnostics),
+            "clearance_verdict": self.clearance_verdict,
+            "clearance": dict(self.clearance),
             "issued_utc": self.issued_utc,
         }
 

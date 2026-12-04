@@ -47,6 +47,36 @@ def _cmd_rollback(args: argparse.Namespace, orch: NotamIndexOrchestrator) -> int
     return 0
 
 
+def _cmd_correct(args: argparse.Namespace, orch: NotamIndexOrchestrator) -> int:
+    payload = json.loads(Path(args.batch_file).read_text(encoding="utf-8"))
+    expected = args.expected_epoch if args.expected_epoch is not None else None
+    outcome = orch.publish_correction_batch(payload, expected_epoch=expected)
+    _emit_stdout(outcome)
+    return 0 if outcome.get("committed") else 2
+
+
+def _cmd_withdraw(args: argparse.Namespace, orch: NotamIndexOrchestrator) -> int:
+    expected = args.expected_epoch if args.expected_epoch is not None else None
+    outcome = orch.withdraw_correction_batch(
+        correction_batch_code=args.correction_batch,
+        expected_head_epoch=expected,
+        issuer=args.issuer,
+    )
+    _emit_stdout(outcome)
+    return 0
+
+
+def _cmd_quarantine(args: argparse.Namespace, orch: NotamIndexOrchestrator) -> int:
+    rows = orch.quarantine_registry.all_rows()
+    if args.notam_id:
+        row = orch.quarantine_registry.get(args.notam_id)
+        _emit_stdout(row if row is not None else {"error": "not_in_quarantine_registry", "notam_id": args.notam_id})
+        return 0 if row is not None else 1
+    pending = [r for r in rows if r.get("status") == "PENDING"]
+    _emit_stdout({"total": len(rows), "pending_count": len(pending), "quarantine": rows})
+    return 0
+
+
 def _cmd_search(args: argparse.Namespace, orch: NotamIndexOrchestrator) -> int:
     if args.plan_file:
         plans = json.loads(Path(args.plan_file).read_text(encoding="utf-8"))
@@ -139,6 +169,9 @@ def _cmd_receipts(args: argparse.Namespace, orch: NotamIndexOrchestrator) -> int
 COMMAND_HANDLERS: dict[str, Callable[[argparse.Namespace, NotamIndexOrchestrator], int]] = {
     "listen": _cmd_listen,
     "publish": _cmd_publish,
+    "correct": _cmd_correct,
+    "withdraw": _cmd_withdraw,
+    "quarantine": _cmd_quarantine,
     "rollback": _cmd_rollback,
     "search": _cmd_search,
     "dirty-drill": _cmd_dirty_drill,
@@ -164,6 +197,18 @@ def build_cli_parser() -> argparse.ArgumentParser:
     p_pub = sub.add_parser("publish", help="Publish an incremental NOTAM batch JSON file")
     p_pub.add_argument("--batch-file", required=True)
     p_pub.add_argument("--expected-epoch", type=int, default=None)
+
+    p_corr = sub.add_parser("correct", help="Publish late corrections releasing matching PENDING bulletins")
+    p_corr.add_argument("--batch-file", required=True)
+    p_corr.add_argument("--expected-epoch", type=int, default=None)
+
+    p_wd = sub.add_parser("withdraw", help="Withdraw a correction batch and restore PENDING state")
+    p_wd.add_argument("--correction-batch", required=True)
+    p_wd.add_argument("--expected-epoch", type=int, default=None)
+    p_wd.add_argument("--issuer", default="ops_chief")
+
+    p_q = sub.add_parser("quarantine", help="Inspect quarantined bulletins and correction lifecycle")
+    p_q.add_argument("--notam-id", default=None)
 
     p_rb = sub.add_parser("rollback", help="Roll back a faulty batch or restore prior epoch")
     p_rb.add_argument("--target-epoch", type=int, default=None)

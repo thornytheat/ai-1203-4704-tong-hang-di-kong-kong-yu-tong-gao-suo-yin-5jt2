@@ -56,17 +56,24 @@ class ParsedNotamRecord(NamedTuple):
 
 
 class QuarantinedNotamItem(NamedTuple):
-    """Isolated corrupted, truncated, or semantically inverted NOTAM input."""
+    """Isolated corrupted, truncated, or semantically inverted NOTAM input.
+
+    ``raw_record`` retains the original (unvalidated) payload so the quarantine
+    registry can extract whatever trustworthy evidence (grid/altitude/time) the
+    bulletin still provides even though it failed full validation.
+    """
 
     raw_notam_id: str
     reason_codes: tuple[str, ...]
     raw_excerpt: str
+    raw_record: dict[str, Any] = {}
 
     def as_dict(self) -> dict[str, Any]:
         return {
             "raw_notam_id": self.raw_notam_id,
             "reason_codes": list(self.reason_codes),
             "raw_excerpt": self.raw_excerpt,
+            "raw_record": dict(self.raw_record),
         }
 
 

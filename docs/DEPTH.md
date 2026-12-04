@@ -16,6 +16,7 @@
 | M5 航路多路检索与稳定评分 | 融合网格/词项/高度三路信号、计算稳定 Softmax 并安全处理空命中 | `POST /api/v1/corridors/search` | `src/airline_notam_index/corridor_searcher/contracts.py` `src/airline_notam_index/corridor_searcher/service.py` | `tests/test_corridor_searcher.py` |
 | M6 有效时间窗批不变评估 | 按半开区间判定航段与通告重叠并确保单条与拼批结果完全一致 | `POST /api/v1/corridors/batch` | `src/airline_notam_index/window_validity_eval/contracts.py` `src/airline_notam_index/window_validity_eval/service.py` | `tests/test_window_validity_eval.py` |
 | M7 签派回执账本与归档 | 持久化生效世代、撤单回滚来源与命中清单并原子导出 JSON 归档 | `POST /api/v1/receipts/archive` | `src/airline_notam_index/dispatch_receipt_log/contracts.py` `src/airline_notam_index/dispatch_receipt_log/service.py` | `tests/test_dispatch_receipt_log.py` |
+| M8 隔离报文证据裁定与待核生命周期 | 持久化隔离登记、提取部分可信空域/高度/时段证据，逐航路裁定可签/待核/资料不足，并按报文粒度补正与撤回 | `POST /api/v1/notams/correct` `POST /api/v1/notams/withdraw-correction` `GET /api/v1/quarantine` | `src/airline_notam_index/quarantine_clearance/contracts.py` `src/airline_notam_index/quarantine_clearance/service.py` `src/airline_notam_index/quarantine_clearance/registry.py` | `tests/test_quarantine_clearance.py` `tests/test_quarantine_workflow.py` |
 
 ## 陷阱登记
 
@@ -29,6 +30,9 @@
 | TRAP-50 | 网格邻近分、词项 IDF 分与高度重叠率直接相加且未做曝光纠偏 | 量纲较大通道垄断排序，历史低曝光航路告警被压制 | 转为并列感知秩与 `[0, 1]` 分位数融合并叠加曝光去偏，单路放大 500 倍排序不变 | `src/airline_notam_index/corridor_searcher/service.py:195` | `tests/test_corridor_searcher.py::TestCorridorSearcher::test_trap50_channel_scaling_invariance_in_corridor_fusion` |
 | TRAP-43 | 无人空域无命中通告或离线评估集出现零正样本 | 计算 Precision/Recall/PR-AUC/F1 出现 `0/0` 崩溃或给出虚假高分 | 返回 `EMPTY_RESULT` / `NO_POSITIVE_LABELS` 显式状态码、空集计数与安全指标值 | `src/airline_notam_index/corridor_searcher/service.py:41` | `tests/test_corridor_searcher.py::TestCorridorSearcher::test_trap43_empty_corridor_and_zero_positive_metrics_do_not_divide_by_zero` |
 | TRAP-53 | 短航段与长航段飞行计划拼批查询时有效重叠分发生漂移 | 批内共享统计量导致同航线在 `batch=1` 与 `batch=N` 下结果不一致 | `evaluate_batch` 逐计划隔离计算，单条与拼批命中顺序及重叠率误差 `<1e-9` | `src/airline_notam_index/window_validity_eval/service.py:169` | `tests/test_window_validity_eval.py::TestWindowValidityEval::test_trap53_batch1_equals_mixed_duration_batch_evaluation` |
+| TRAP-61 | 隔离脏报文只在发布响应里返回、不持久化，检索时彻底不可见，且空命中回执无法区分"无禁飞"与"资料不足" | 脏报文被静默丢弃后照常签无禁飞造成漏警，或对所有邻近航路整片停签拖住无关航班 | 持久化 `quarantine_registry` 并按 `TRUSTED/SUSPECT/MISSING` 提取空域/高度/时段证据，逐维裁定 `CLEAR_NO_RESTRICTION` / `PENDING_VERIFICATION` / `INSUFFICIENT_DATA` 并在回执写明理由 | `src/airline_notam_index/quarantine_clearance/service.py:155` | `tests/test_quarantine_clearance.py::TestClearanceAdjudication` |
+| TRAP-62 | 晚到补正与补正撤回影响隔离报文待核状态 | 一次补正解除所有待核，或撤回补正后旧待核状态未恢复导致漏警 | 补正按 `notam_id` 仅翻转对应登记行为 `CORRECTED`；撤回补正在回滚索引世代的同时把对应行恢复为 `PENDING`，无关报文状态不变 | `src/airline_notam_index/quarantine_clearance/registry.py:43` | `tests/test_quarantine_workflow.py::TestQuarantineClearanceWorkflow::test_withdraw_correction_restores_pending_and_reblocks_corridor` |
+| TRAP-63 | 查航路与收坏报并发，出单前已入账的坏报文被漏判 | 查询先于坏报文登记取快照，回执在数据缺失下错误签出无禁飞 | 编排器以进程级 `RLock` 串行化发布/补正/撤回与出单，并在同一闸门内快照 `PENDING` 登记后再裁定 | `src/airline_notam_index/index_orchestrator.py:32` | `tests/test_quarantine_workflow.py::TestConcurrentIngestAndQuery::test_concurrent_bad_ingest_and_query_never_issues_clearance` |
 
 ## 对账与不变量规则
 

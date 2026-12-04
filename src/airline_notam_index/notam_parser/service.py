@@ -82,7 +82,9 @@ def parse_single_notam(
 ) -> tuple[ParsedNotamRecord | None, QuarantinedNotamItem | None]:
     """Parse one raw NOTAM payload; quarantine truncated or inverted records with reason codes."""
     if not isinstance(raw, dict):
-        return None, QuarantinedNotamItem("UNKNOWN", ("NON_OBJECT_RECORD",), str(raw)[:120])
+        return None, QuarantinedNotamItem(
+            "UNKNOWN", ("NON_OBJECT_RECORD",), str(raw)[:120], {}
+        )
 
     notam_id = str(raw.get("notam_id", "")).strip().upper()
     action = str(raw.get("action", "UPSERT")).strip().upper()
@@ -140,6 +142,7 @@ def parse_single_notam(
             raw_notam_id=notam_id or "MISSING",
             reason_codes=tuple(reasons),
             raw_excerpt=excerpt,
+            raw_record=dict(raw),
         )
 
     bucket_id = assign_time_bucket(start_s, bucket_minutes=bucket_minutes)

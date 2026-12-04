@@ -10,6 +10,7 @@ from typing import Any
 
 from ..airspace_grid_store.contracts import EpochCommitMeta
 from ..corridor_searcher.contracts import CorridorSearchResult
+from ..quarantine_clearance.contracts import ClearanceDecision
 from ..notam_ledger import (
     atomic_dump_json,
     bootstrap_ledger_schema,
@@ -37,10 +38,13 @@ class DispatchReceiptLogger:
         query: FlightCorridorQuery,
         epoch_meta: EpochCommitMeta,
         search_result: CorridorSearchResult,
+        clearance: ClearanceDecision | None = None,
     ) -> DispatchReceiptRecord:
         """Create and persist a flight dispatch receipt anchored to active epoch metadata."""
         receipt_id = f"RCP-{uuid.uuid4().hex[:12].upper()}"
         issued_utc = now_utc_iso()
+        clearance_payload = clearance.as_dict() if clearance is not None else {}
+        clearance_verdict = clearance.verdict if clearance is not None else ""
         record = DispatchReceiptRecord(
             receipt_id=receipt_id,
             flight_plan_id=query.flight_plan_id,
@@ -57,6 +61,8 @@ class DispatchReceiptLogger:
             hits=tuple(h.as_dict() for h in search_result.hits),
             diagnostics=search_result.diagnostics,
             issued_utc=issued_utc,
+            clearance_verdict=clearance_verdict,
+            clearance=clearance_payload,
         )
         persist_receipt_row(
             self._db_file,
@@ -94,6 +100,8 @@ class DispatchReceiptLogger:
             hits=tuple(raw.get("hits", [])),
             diagnostics=tuple(raw.get("diagnostics", [])),
             issued_utc=str(raw["issued_utc"]),
+            clearance_verdict=str(raw.get("clearance_verdict", "")),
+            clearance=dict(raw.get("clearance", {})),
         )
 
     def recent_summaries(self, limit: int = 20) -> list[dict[str, Any]]:
@@ -107,6 +115,7 @@ class DispatchReceiptLogger:
                 "epoch_operation": r["epoch_operation"],
                 "reverted_batch": r.get("reverted_batch", ""),
                 "status_code": r["status_code"],
+                "clearance_verdict": r.get("clearance_verdict", ""),
                 "hit_count": r["hit_count"],
                 "issued_utc": r["issued_utc"],
             }

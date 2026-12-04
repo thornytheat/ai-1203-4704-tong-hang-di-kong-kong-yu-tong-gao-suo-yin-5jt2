@@ -1,0 +1,113 @@
+{
+  "description": "隔离报文证据裁定场景：同批两条坏报文（时间倒挂/高度倒挂）与两条航路，含补正与撤回",
+  "bad_batch": {
+    "batch_code": "BATCH-Q-001",
+    "issuer": "huadong_ga_atc",
+    "records": [
+      {
+        "notam_id": "A3001-BADTIME",
+        "action": "UPSERT",
+        "grid_cells": ["G31N-121E-L01"],
+        "lower_m": 0,
+        "upper_m": 900,
+        "effective_at": "2026-12-04T06:00:00Z",
+        "expiry_at": "2026-12-04T04:00:00Z",
+        "restriction_type": "PROHIBITED",
+        "summary": "时间倒挂的临时禁飞通告 网格与高度可信",
+        "slot_rank": 1
+      },
+      {
+        "notam_id": "A3002-BADALT",
+        "action": "UPSERT",
+        "grid_cells": ["G31N-121E-L02"],
+        "lower_m": 900,
+        "upper_m": 300,
+        "effective_at": "2026-12-04T00:00:00Z",
+        "expiry_at": "2026-12-04T08:00:00Z",
+        "restriction_type": "RESTRICTED",
+        "summary": "高度倒挂的限飞通告 网格与时段可信",
+        "slot_rank": 2
+      }
+    ]
+  },
+  "no_grid_bad_batch": {
+    "batch_code": "BATCH-Q-002",
+    "issuer": "huadong_ga_atc",
+    "records": [
+      {
+        "notam_id": "A3003-NOGRID",
+        "action": "UPSERT",
+        "grid_cells": [],
+        "lower_m": 0,
+        "upper_m": 500,
+        "effective_at": "2026-12-04T00:00:00Z",
+        "expiry_at": "2026-12-04T08:00:00Z",
+        "restriction_type": "ADVISORY",
+        "summary": "缺失网格的隔离通告 无法空间归因",
+        "slot_rank": 1
+      }
+    ]
+  },
+  "correction_batch": {
+    "batch_code": "BATCH-CORR-Q1",
+    "issuer": "huadong_ga_atc",
+    "records": [
+      {
+        "notam_id": "A3001-BADTIME",
+        "action": "UPSERT",
+        "grid_cells": ["G31N-121E-L01"],
+        "lower_m": 0,
+        "upper_m": 900,
+        "effective_at": "2026-12-04T00:00:00Z",
+        "expiry_at": "2026-12-04T06:00:00Z",
+        "restriction_type": "PROHIBITED",
+        "summary": "补正后时间合法的临时禁飞通告",
+        "slot_rank": 1
+      },
+      {
+        "notam_id": "A3002-BADALT",
+        "action": "UPSERT",
+        "grid_cells": ["G31N-121E-L02"],
+        "lower_m": 0,
+        "upper_m": 900,
+        "effective_at": "2026-12-04T00:00:00Z",
+        "expiry_at": "2026-12-04T08:00:00Z",
+        "restriction_type": "RESTRICTED",
+        "summary": "补正后高度合法的限飞通告",
+        "slot_rank": 2
+      }
+    ]
+  },
+  "routes": [
+    {
+      "flight_plan_id": "FP-Q-R1",
+      "dispatcher": "DSP-WANG",
+      "corridor_grids": ["G31N-121E-L01", "G31N-121E-L02"],
+      "cruise_min_m": 300,
+      "cruise_max_m": 600,
+      "window_start": "2026-12-04T02:00:00Z",
+      "window_end": "2026-12-04T03:00:00Z",
+      "keywords": "禁飞 限飞 走廊"
+    },
+    {
+      "flight_plan_id": "FP-Q-R2",
+      "dispatcher": "DSP-WANG",
+      "corridor_grids": ["G30N-120E-L02"],
+      "cruise_min_m": 300,
+      "cruise_max_m": 600,
+      "window_start": "2026-12-04T02:00:00Z",
+      "window_end": "2026-12-04T03:00:00Z",
+      "keywords": "太湖 水产观测"
+    },
+    {
+      "flight_plan_id": "FP-Q-R3",
+      "dispatcher": "DSP-WANG",
+      "corridor_grids": ["G30N-120E-L02"],
+      "cruise_min_m": 300,
+      "cruise_max_m": 600,
+      "window_start": "2026-12-04T02:00:00Z",
+      "window_end": "2026-12-04T03:00:00Z",
+      "keywords": "跨江 作业"
+    }
+  ]
+}
